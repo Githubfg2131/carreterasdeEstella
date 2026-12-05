@@ -1,11 +1,12 @@
-const CACHE_NAME = "carreteras-estella-v1";
 
-// Instalación del service worker
+const CACHE_NAME = "carreteras-estella-v2";
+
+// Instalación
 self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
-// Activación y limpieza de cachés antiguos
+// Activación y limpieza de cachés antiguas
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
@@ -13,8 +14,11 @@ self.addEventListener("activate", (event) => {
 
       await Promise.all(
         cacheNames
-          .filter((name) => name.startsWith("carreteras-estella-") && name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
+          .filter(name =>
+            name.startsWith("carreteras-estella-") &&
+            name !== CACHE_NAME
+          )
+          .map(name => caches.delete(name))
       );
 
       await self.clients.claim();
@@ -22,7 +26,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Red primero; si no hay conexión, intenta servir una copia guardada
+// Gestión de peticiones
 self.addEventListener("fetch", (event) => {
   const request = event.request;
 
@@ -30,9 +34,19 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
 
-  // Solo interceptar peticiones del mismo dominio
+  // Solo peticiones del mismo dominio
   if (url.origin !== self.location.origin) return;
 
+  // NO interceptar vídeos ni peticiones parciales
+  const isVideo = /\.(mp4|webm|ogg)$/i.test(url.pathname);
+  const isRangeRequest = request.headers.has("range");
+
+  if (isVideo || isRangeRequest) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  // Resto de recursos: red primero, caché como respaldo
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
@@ -40,21 +54,25 @@ self.addEventListener("fetch", (event) => {
       try {
         const response = await fetch(request);
 
-        if (response.ok) {
+        if (response.status === 200) {
           await cache.put(request, response.clone());
         }
 
         return response;
+
       } catch (error) {
         const cachedResponse = await cache.match(request);
 
         if (cachedResponse) return cachedResponse;
 
-        // Si no hay copia de la página, mostrar un error sencillo
         if (request.mode === "navigate") {
           return new Response(
-            "No hay conexión a Internet. Comprueba tu conexión e inténtalo de nuevo.",
-            { headers: { "Content-Type": "text/plain; charset=utf-8" } }
+            "No hay conexión a Internet.",
+            {
+              headers: {
+                "Content-Type": "text/plain; charset=utf-8"
+              }
+            }
           );
         }
 
